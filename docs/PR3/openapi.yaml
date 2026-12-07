@@ -1,0 +1,121 @@
+openapi: 3.0.3
+info:
+  title: Сервис обработки отзывов интернет-магазина
+  version: 1.0.0
+  description: Проект контракта, вариант 1.
+servers:
+  - url: https://reviews.example.com
+    description: Условный адрес сервиса
+paths:
+  /api/v1/reviews:
+    post:
+      operationId: processReview
+      summary: Обработать отзыв
+      description: Критическая задача сохраняется до вызова модели. Повтор с тем же ID и данными не создаёт дубликат и завершает обработку при необходимости.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReviewRequest'}
+            example: {reviewId: rev-125, text: Товар сломался, rating: 1, receivedAt: '2026-12-06T09:00:00Z'}
+      responses:
+        '200':
+          description: Отзыв классифицирован. Доставка может ещё выполняться.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReviewResult'}
+              example: {reviewId: rev-125, sentiment: negative, critical: true, deliveryStatus: pending, deliveredAt: null, overdue: false}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409':
+          description: ID уже связан с другими данными.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {code: ID_CONFLICT, message: ID уже занят.}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/reviews/{reviewId}:
+    get:
+      operationId: getReviewResult
+      summary: Получить результат и статус доставки
+      parameters:
+        - name: reviewId
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/ReviewId'}
+      responses:
+        '200':
+          description: Результат готов.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReviewResult'}
+              example: {reviewId: rev-125, sentiment: negative, critical: true, deliveryStatus: delivered, deliveredAt: '2026-12-06T09:12:00Z', overdue: false}
+        '202':
+          description: Тональность ещё не определена. При сбое модели повторить исходный POST.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PendingResult'}
+              example: {reviewId: rev-125, critical: true, deliveryStatus: pending, deliveredAt: null, overdue: false}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404':
+          description: Отзыв не найден.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {code: NOT_FOUND, message: Отзыв не найден.}
+        '500': {$ref: '#/components/responses/InternalError'}
+components:
+  schemas:
+    ReviewId:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: '^[A-Za-z0-9_-]+$'
+      description: Уникальный неперсональный ID отзыва.
+    ReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [reviewId, text, rating, receivedAt]
+      properties:
+        reviewId: {$ref: '#/components/schemas/ReviewId'}
+        text: {type: string, minLength: 1, maxLength: 5000, pattern: '\S'}
+        rating: {type: integer, minimum: 1, maximum: 5}
+        receivedAt: {type: string, format: date-time}
+    PendingResult:
+      type: object
+      required: [reviewId, critical, deliveryStatus, deliveredAt, overdue]
+      properties:
+        reviewId: {$ref: '#/components/schemas/ReviewId'}
+        critical: {type: boolean, description: true для оценки 1-2}
+        deliveryStatus: {type: string, enum: [not_required, pending, delivered]}
+        deliveredAt: {type: string, format: date-time, nullable: true}
+        overdue: {type: boolean}
+    ReviewResult:
+      type: object
+      required: [reviewId, sentiment, critical, deliveryStatus, deliveredAt, overdue]
+      properties:
+        reviewId: {$ref: '#/components/schemas/ReviewId'}
+        sentiment: {type: string, enum: [positive, negative]}
+        critical: {type: boolean, description: true для оценки 1-2}
+        deliveryStatus: {type: string, enum: [not_required, pending, delivered]}
+        deliveredAt: {type: string, format: date-time, nullable: true}
+        overdue: {type: boolean, description: Просрочка доставки более 900 секунд}
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: {type: string, enum: [INVALID_REQUEST, ID_CONFLICT, NOT_FOUND, INTERNAL_ERROR]}
+        message: {type: string, description: Без текста отзыва и деталей исключения}
+  responses:
+    BadRequest:
+      description: Некорректный запрос.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: INVALID_REQUEST, message: Некорректные данные.}
+    InternalError:
+      description: Внутренний сбой. Повторять POST только с тем же ID и данными.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: INTERNAL_ERROR, message: Не удалось завершить обработку.}
